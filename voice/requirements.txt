@@ -3,3 +3,5 @@ sounddevice
 openwakeword
 faster-whisper
 pyttsx3
+nvidia-cublas-cu12; sys_platform == "win32"
+nvidia-cudnn-cu12>=9,<10; sys_platform == "win32"

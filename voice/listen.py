@@ -20,6 +20,22 @@ from pathlib import Path
 import numpy as np
 import sounddevice as sd
 
+
+def cuda_dlls() -> None:
+    """Puts the pip NVIDIA wheels' DLLs (cuBLAS, cuDNN) where CTranslate2 looks on Windows."""
+    if sys.platform != "win32":
+        return
+    import os
+    import site
+
+    for root in site.getsitepackages():
+        for bin_dir in Path(root, "nvidia").glob("*/bin"):
+            os.add_dll_directory(str(bin_dir))
+            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+
+
+cuda_dlls()
+
 RATE = 16_000
 BLOCK = 1280  # 80 ms, the frame size openWakeWord expects
 YES = {"yes", "yeah", "yep", "sure", "correct", "right", "ok", "okay", "はい", "うん", "そう"}
@@ -94,7 +110,10 @@ def load_whisper(name: str):
     from faster_whisper import WhisperModel
 
     try:
-        return WhisperModel(name, device="cuda", compute_type="float16")
+        model = WhisperModel(name, device="cuda", compute_type="float16")
+        # CUDA libraries load on first use, not at construction: try it now.
+        list(model.transcribe(np.zeros(RATE, dtype=np.float32), language="en")[0])
+        return model
     except Exception as err:
         print(f"[voice] no CUDA ({err}); using CPU, which is slower", flush=True)
         return WhisperModel(name, device="cpu", compute_type="int8")
