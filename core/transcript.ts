@@ -68,7 +68,11 @@ function lastJsonString(text: string, key: string): string {
 }
 
 export interface TranscriptFacts {
-  /** Claude Code's own conversation name, or "" when it has not written one. */
+  /**
+   * The conversation's name: the one the user gave it (`customTitle`, which the
+   * desktop app also writes for its session names) over Claude Code's own
+   * (`aiTitle`); "" when neither is there.
+   */
   readonly title: string;
   /** The latest user prompt, as Claude Code recorded it (already truncated). */
   readonly lastPrompt: string;
@@ -78,9 +82,35 @@ export function readTranscript(path: string): TranscriptFacts {
   const text = tailText(path, TAIL_BYTES);
   if (text === "") return { title: "", lastPrompt: "" };
   return {
-    title: lastJsonString(text, "aiTitle"),
+    title: lastJsonString(text, "customTitle") || lastJsonString(text, "aiTitle"),
     lastPrompt: lastJsonString(text, "lastPrompt"),
   };
+}
+
+/**
+ * The user's latest typed prompts, oldest first, each cut to `maxChars`.
+ *
+ * Only string-content user messages match: tool results are arrays, and lines
+ * that start with "<" are harness notes (commands, reminders), not the user.
+ */
+export function recentPrompts(path: string, count = 4, maxChars = 240): string[] {
+  // Tool output crowds the tail fast: prompts an hour back can sit megabytes up.
+  const text = tailText(path, 4 * 1024 * 1024);
+  if (text === "") return [];
+  const re = /"role":"user","content":"((?:[^"\\]|\\.)*)"/g;
+  const found: string[] = [];
+  for (const m of text.matchAll(re)) {
+    try {
+      const value: unknown = JSON.parse(`"${m[1] ?? ""}"`);
+      if (typeof value !== "string") continue;
+      const prompt = value.trim();
+      if (prompt === "" || prompt.startsWith("<")) continue;
+      found.push(prompt.length > maxChars ? `${prompt.slice(0, maxChars)}…` : prompt);
+    } catch {
+      /* a fragment split by the window boundary */
+    }
+  }
+  return found.slice(-count);
 }
 
 /**

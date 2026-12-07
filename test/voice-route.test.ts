@@ -55,6 +55,15 @@ describe("haiku io", () => {
 
   test("the prompt lists each agent with what it is doing", () => {
     const prompt = haikuPrompt([session("Akari", { title: "auth migration" })], "akari go");
-    expect(prompt).toContain("- Akari (branch main, /tree): auth migration");
+    expect(prompt).toContain("- Akari, branch main\n  session name: auth migration");
+  });
+
+  test("the prompt carries each agent's conversation and only allows roster names", () => {
+    const context = new Map([["id-Akari", { title: "Voice and channels", prompts: ["add hey claude"], said: "Pushed it." }]]);
+    const prompt = haikuPrompt([session("Akari", { title: "stale" })], "the voice agent, ping", context);
+    expect(prompt).toContain("session name: Voice and channels");
+    expect(prompt).toContain('the user said to it: "add hey claude"');
+    expect(prompt).toContain('it last said: "Pushed it."');
+    expect(prompt).toContain('exactly one of ["Akari","everyone"]');
   });
 });

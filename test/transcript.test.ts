@@ -10,7 +10,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { readTranscript, recentAssistantText } from "../core/transcript.ts";
+import { readTranscript, recentAssistantText, recentPrompts } from "../core/transcript.ts";
 import { parseSummary, SUMMARY_MAX } from "../core/summary.ts";
 import { isInternalSession, readPayload } from "../core/shared.ts";
 
@@ -78,6 +78,30 @@ describe("readTranscript", () => {
   test("reads the latest prompt alongside the title", () => {
     const path = writeTranscript([titleLine("A title"), promptLine("optimize the water sim")]);
     expect(readTranscript(path).lastPrompt).toBe("optimize the water sim");
+  });
+});
+
+describe("user-named sessions and prompts", () => {
+  test("the name the user gave a session wins over Claude Code's", () => {
+    const path = writeTranscript([
+      titleLine("Fix auth"),
+      JSON.stringify({ type: "custom-title", customTitle: "Voice and channels" }),
+      titleLine("Later auth"),
+    ]);
+    expect(readTranscript(path).title).toBe("Voice and channels");
+  });
+
+  test("recentPrompts keeps typed prompts, newest last, and skips tool results and harness notes", () => {
+    const user = (content: unknown): string => JSON.stringify({ type: "user", message: { role: "user", content } });
+    const path = writeTranscript([
+      user("first"),
+      user([{ type: "tool_result", content: "file contents" }]),
+      user("<command-name>/mcp</command-name>"),
+      user("second \"quoted\""),
+      user("third"),
+    ]);
+    expect(recentPrompts(path, 2)).toEqual(['second "quoted"', "third"]);
+    expect(recentPrompts(path, 5)).toEqual(["first", 'second "quoted"', "third"]);
   });
 });
 

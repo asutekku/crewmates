@@ -12,6 +12,7 @@
 
 import { displayName, withStore, type Session } from "../core/store.ts";
 import { resolveProject } from "../core/repo.ts";
+import { readTranscript, recentAssistantText, recentPrompts } from "../core/transcript.ts";
 
 export const BROADCAST = "everyone";
 const SURE = 0.8;
@@ -50,23 +51,64 @@ export function byName(live: readonly Session[], transcript: string): { target: 
   return hits.length === 1 ? { target: displayName(hits[0]!), instruction } : null;
 }
 
-export function rosterText(live: readonly Session[]): string {
+/** What an agent's own conversation says about it, for telling agents apart by topic. */
+export interface AgentContext {
+  /** The session's name: the one the user gave it, else Claude Code's. */
+  readonly title: string;
+  /** The user's latest prompts to it, oldest first. */
+  readonly prompts: readonly string[];
+  /** What it said most recently, cut short. */
+  readonly said: string;
+}
+
+const NO_CONTEXT: AgentContext = { title: "", prompts: [], said: "" };
+
+export function contextOf(transcriptPath: string): AgentContext {
+  if (transcriptPath === "") return NO_CONTEXT;
+  return {
+    title: readTranscript(transcriptPath).title,
+    prompts: recentPrompts(transcriptPath, 4, 200),
+    said: recentAssistantText(transcriptPath, 500).replace(/\s+/g, " ").slice(0, 500),
+  };
+}
+
+export function rosterText(live: readonly Session[], context: ReadonlyMap<string, AgentContext> = new Map()): string {
   return live.map((s) => {
-    const about = [s.title, s.intent, s.summary].filter((t) => t !== "").join(" | ");
-    return `- ${displayName(s)} (branch ${s.branch || "?"}, ${s.worktree}): ${about || "no description"}`;
+    const c = context.get(s.sessionId) ?? NO_CONTEXT;
+    const lines = [`- ${displayName(s)}${s.role ? ` (${s.role})` : ""}, branch ${s.branch || "?"}`];
+    const title = c.title || s.title;
+    if (title) lines.push(`  session name: ${title}`);
+    const doing = [s.intent, s.summary].filter((t) => t !== "").join(" | ");
+    if (doing) lines.push(`  doing: ${doing}`);
+    for (const p of c.prompts) lines.push(`  the user said to it: ${JSON.stringify(p)}`);
+    if (c.said) lines.push(`  it last said: ${JSON.stringify(c.said)}`);
+    return lines.join("\n");
   }).join("\n");
 }
 
-export function haikuPrompt(live: readonly Session[], transcript: string): string {
+export function haikuPrompt(
+  live: readonly Session[],
+  transcript: string,
+  context: ReadonlyMap<string, AgentContext> = new Map(),
+): string {
+  const names = [...live.map(displayName), BROADCAST];
   return [
-    "You route a spoken instruction to one of several coding agents.",
+    "You route a spoken instruction to one of several coding agents. The speaker is the user who runs all of them.",
     "The text comes from speech recognition, so names can be misheard.",
-    `Agents:\n${rosterText(live)}`,
+    "The user often means an agent by what it works on, its session name, or what they talked about with it" +
+      ' ("the crewmates agent", "the one doing the planets") rather than by its name.',
+    `Agents:\n${rosterText(live, context)}`,
     `Transcript: ${JSON.stringify(transcript)}`,
-    `Answer with JSON only: {"target": "<agent name, \\"${BROADCAST}\\", or null>",` +
-      ` "confidence": <0 to 1>, "instruction": "<the instruction without the name or filler words>"}.`,
+    `"target" must be exactly one of ${JSON.stringify(names)}, or null.`,
+    `Answer with JSON only: {"target": "<name>", "confidence": <0 to 1>,` +
+      ` "instruction": "<what to tell that agent, without its name or filler words>"}.`,
     "Use low confidence when two agents fit or the transcript does not say who it is for.",
   ].join("\n\n");
+}
+
+function contexts(dbPath: string, live: readonly Session[]): Map<string, AgentContext> {
+  return withStore(dbPath, (store) =>
+    new Map(live.map((s) => [s.sessionId, contextOf(store.transcriptOf(s.sessionId))])));
 }
 
 export interface HaikuAnswer {
@@ -165,7 +207,7 @@ async function main(argv: string[]): Promise<Route> {
       ? { status: "sent", ...named, via: "name", reason: "" }
       : live.length === 0
         ? none("no live agents")
-        : decide(live, transcript, parseHaiku(await askHaiku(haikuPrompt(live, transcript))));
+        : decide(live, transcript, parseHaiku(await askHaiku(haikuPrompt(live, transcript, contexts(dbPath, live)))));
   }
   if (route.status === "sent") post(dbPath, live, route.target, route.instruction, now);
   return route;

@@ -66,6 +66,15 @@ def beep() -> None:
 class Mic:
     def __init__(self) -> None:
         self.frames: "queue.Queue[np.ndarray]" = queue.Queue()
+        self.stream = None
+        self.open()
+
+    def open(self) -> None:
+        if self.stream is not None:
+            try:
+                self.stream.close(ignore_errors=True)
+            except Exception:
+                pass
         self.stream = sd.InputStream(
             samplerate=RATE, channels=1, dtype="int16", blocksize=BLOCK,
             callback=lambda data, *_: self.frames.put(data[:, 0].copy()),
@@ -73,7 +82,17 @@ class Mic:
         self.stream.start()
 
     def read(self) -> np.ndarray:
-        return self.frames.get()
+        # A Windows audio device can drop the stream without an error (seen on a
+        # wireless headset right after the beep): reopen it when frames stop.
+        while True:
+            try:
+                return self.frames.get(timeout=2.0)
+            except queue.Empty:
+                print("[voice] mic went quiet; reopening it", flush=True)
+                sd._terminate()
+                sd._initialize()
+                self.stream = None
+                self.open()
 
     def flush(self) -> None:
         while not self.frames.empty():

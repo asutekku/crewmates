@@ -127,6 +127,7 @@ async function scanProse(path: string, needle: string): Promise<ProseScan> {
   let count = 0;
   let snippet = "";
   let title = "";
+  let customTitle = "";
   let projectPath = "";
   let lastMs = 0;
   const reader = createInterface({
@@ -136,6 +137,11 @@ async function scanProse(path: string, needle: string): Promise<ProseScan> {
   try {
     for await (const line of reader) {
       // These three are cheap substring tests before any regex runs.
+      // The user's own name for the conversation wins over Claude Code's.
+      if (line.includes('"customTitle"')) {
+        const found = jsonString(line, "customTitle");
+        if (found !== "") customTitle = found;
+      }
       if (line.includes('"aiTitle"')) {
         const found = jsonString(line, "aiTitle");
         if (found !== "") title = found;
@@ -173,7 +179,7 @@ async function scanProse(path: string, needle: string): Promise<ProseScan> {
   } finally {
     reader.close();
   }
-  return { count, snippet, title, projectPath, lastMs };
+  return { count, snippet, title: customTitle || title, projectPath, lastMs };
 }
 
 /**
