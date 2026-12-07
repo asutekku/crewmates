@@ -132,7 +132,7 @@ crew note "SQLite WAL needs the dir writable, not just the file" --scope core/st
 
 That resurfaces on its own for the next agent to edit `core/store/`, months later, in any worktree — which a message cannot do.
 
-**Nothing wakes an idle session.** A message to an agent at a prompt waits until its human prompts it — see [when a message lands](#when-a-message-lands).
+**An idle session wakes only through the channel.** Start agents with `claude-crew` and a message to an agent at a prompt starts its next turn within a second. With plain `claude` it waits until its human prompts it — see [when a message lands](#when-a-message-lands).
 
 ## What each agent sees
 
@@ -152,9 +152,9 @@ A session's roster line is a short, non-verbatim topic derived from its first pr
 | mid-turn, using tools | between tool batches (`PostToolBatch`) — seconds |
 | ending a turn         | at `Stop`, but only if addressed to it           |
 | at a prompt           | on its next `UserPromptSubmit`                   |
-| idle at a prompt      | not until the human prompts it                   |
+| idle at a prompt      | within ~1 s through the crew channel, if started with `claude-crew`; otherwise when the human prompts it |
 
-Delivery at `Stop` is deliberately narrow, because injecting there continues the turn. **Nothing wakes an idle session.**
+Delivery at `Stop` is deliberately narrow, because injecting there continues the turn. Only directed messages and user notes wake an idle session, and the wake-up then carries every unread line. See [Channel delivery and voice](docs/voice.md).
 
 ## Init a repo
 
@@ -322,7 +322,6 @@ Generated from the verb table in `core/verbs.ts`. `test/verbs.test.ts` fails if 
 ## Out of scope
 
 - **Enforcement.** Nothing here blocks an edit. A `promise` does not prevent the change it promises to refrain from, a `clearance` is opaque scope text nothing checks, a `hazard` gates nothing, and `--fixes` records a claim no one verifies. Each is a note that reaches the right agent at the right moment. Read them as intent, not as a guarantee.
-- **Waking an idle session.** A hook only fires because its own session did something, so a message to a quiet peer waits until a human types into that window. `msg` says so when it happens.
 - **Secrecy.** A directed message is shown only to its recipient, but every agent runs as you and can read the database directly. It keeps contexts clean; it is not a channel for anything you would not want all your sessions to see.
 - **Trusted input.** Message, obligation and hazard text are arbitrary strings written by one agent and delivered into another's context, some of it above the roster in priority. Hooks label where a line came from; nothing sanitises what it says.
 - **A task queue.** This is tuned for peers all working _now_, learning about each other between turns.
@@ -336,6 +335,7 @@ Generated from the verb table in `core/verbs.ts`. `test/verbs.test.ts` fails if 
 - [Operating](docs/operating.md) — configuration, measured cost, known limits
 - [Internals](docs/internals.md) — every file and its role, tests, failure modes
 - [Design notes](docs/design-notes.md) — why the awkward parts are the way they are
+- [Channel delivery and voice](docs/voice.md) — waking idle agents, and routing spoken instructions to them
 
 ## Contributing
 

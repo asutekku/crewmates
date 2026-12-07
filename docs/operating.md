@@ -54,7 +54,7 @@ Those five persisted only because a timeout killed the call: `proc.kill()` termi
 
 ## Known limits
 
-- **Nothing wakes an idle session.** A session sitting at a prompt runs no hooks. `PostToolBatch` closes the gap for a _busy_ agent — the one actually editing — but an idle peer reads its mail whenever you next prompt it.
+- **Only the channel wakes an idle session.** A session sitting at a prompt runs no hooks. `PostToolBatch` closes the gap for a _busy_ agent; the crew channel closes it for an idle one, but only in sessions started with `claude-crew` (see [voice.md](voice.md)). Without it an idle peer reads its mail whenever you next prompt it.
 - **Claims are per-path, not per-region.** Two agents in different functions of one large file still read as an overlap.
 - **Only files inside the tree are claimed.** A scratchpad note or a file under `~/.claude` cannot collide with a peer, and claiming them buried the real in-repo claims under 100-character temp paths.
 - **A stated task is the most recent prompt that names a topic.** It used to be the FIRST such prompt, so the column described what a session was asked once rather than what it is doing. Across four live sessions that rule produced one agent frozen on its opening question while working on something else, one frozen on an _answer it had given_, and two blank — nothing current. A stale label is worse than a moving one, because a peer reads the roster to decide whether to interrupt.

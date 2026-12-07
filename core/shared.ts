@@ -249,7 +249,7 @@ export function formatMessages(msgs: readonly Message[], nowMs: number): string[
   return msgs.map((m) => {
     const when = agoText(m.tsMs, nowMs);
     if (m.kind === "note") {
-      return `  [${when}] the user, to everyone: ${m.body}`;
+      return `  [${when}] the user, to ${m.to !== "" ? m.to : "everyone"}: ${m.body}`;
     }
     if (m.kind === "say") {
       const audience = m.to !== "" ? `to ${m.to}` : "to everyone";

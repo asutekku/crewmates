@@ -258,11 +258,14 @@ const SHIM_DIR = `${HOME}/.local/bin`;
 async function installShim(): Promise<void> {
   mkdirSync(SHIM_DIR, { recursive: true });
   const target = `${BIN}/cli.ts`;
+  const flag = `--dangerously-load-development-channels server:${CHANNEL}`;
   await Bun.write(`${SHIM_DIR}/crew`, `#!/bin/sh\nexec bun "${target}" "$@"\n`);
+  await Bun.write(`${SHIM_DIR}/claude-crew`, `#!/bin/sh\nexec claude ${flag} "$@"\n`);
   if (process.platform === "win32") {
     await Bun.write(`${SHIM_DIR}/crew.cmd`, `@echo off\r\nbun "${target}" %*\r\n`);
+    await Bun.write(`${SHIM_DIR}/claude-crew.cmd`, `@echo off\r\nclaude ${flag} %*\r\n`);
   } else {
-    Bun.spawnSync(["chmod", "+x", `${SHIM_DIR}/crew`]);
+    Bun.spawnSync(["chmod", "+x", `${SHIM_DIR}/crew`, `${SHIM_DIR}/claude-crew`]);
   }
   console.log(`Installed \`crew\` to ${SHIM_DIR}`);
   if (!(process.env["PATH"] ?? "").split(process.platform === "win32" ? ";" : ":").some((p) => p.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase() === SHIM_DIR.toLowerCase())) {
@@ -270,8 +273,32 @@ async function installShim(): Promise<void> {
   }
 }
 
+/** Name the channel server is registered under; `server:crew` in the launch flag. */
+const CHANNEL = "crew";
+
+function claude(args: string[]): boolean {
+  try {
+    return Bun.spawnSync(["claude", ...args], { stdout: "ignore", stderr: "ignore" }).exitCode === 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Registers the crew channel as a user-scope MCP server. It only delivers in a
+ * session started with the channel flag, which the `claude-crew` shim adds.
+ */
+function registerChannel(): void {
+  if (claude(["mcp", "get", CHANNEL])) return;
+  const ok = claude(["mcp", "add", "--scope", "user", CHANNEL, "--", "bun", `${BIN}/channel/server.ts`]);
+  console.log(ok
+    ? `Registered the ${CHANNEL} channel. Start sessions with \`claude-crew\` to receive messages while idle.`
+    : `Could not register the ${CHANNEL} channel; run: claude mcp add --scope user ${CHANNEL} -- bun ${BIN}/channel/server.ts`);
+}
+
 async function install(force: boolean): Promise<void> {
   await copyScripts();
+  registerChannel();
   const settings = await readSettings();
   const raw = JSON.stringify(settings);
   const hooks = (settings["hooks"] ?? {}) as Record<string, unknown[]>;
@@ -328,9 +355,10 @@ async function remove(): Promise<void> {
   await writeSettings(settings, before);
   // The shim goes even though the scripts stay: a `crew` on PATH that points
   // at an uninstalled tool is worse than no `crew` at all.
-  for (const name of ["crew", "crew.cmd"]) {
+  for (const name of ["crew", "crew.cmd", "claude-crew", "claude-crew.cmd"]) {
     rmSync(`${SHIM_DIR}/${name}`, { force: true });
   }
+  if (claude(["mcp", "remove", "--scope", "user", CHANNEL])) console.log(`Removed the ${CHANNEL} channel.`);
   console.log(`Removed ${removed} hook registration(s). Scripts left in ${BIN}.`);
 }
 
