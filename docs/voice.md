@@ -30,7 +30,7 @@ that pid to the session id.
     pip install -r voice/requirements.txt
     python voice/listen.py --project C:/path/to/repo
 
-1. openWakeWord listens for the wake word (`--wake`, default `hey_jarvis`).
+1. The listener waits for the wake phrase (`--wake`, default "hey claude"). Whisper transcribes each utterance and checks it, loosely ("Hey Cloud" counts), so a command can follow in the same breath: "Hey Claude, Akari, run the tests". An openWakeWord name (`hey_jarvis`, `alexa`, `hey_mycroft`, `hey_rhasspy`) or an `.onnx` path uses openWakeWord instead.
 2. Recording stops after 1.2 s of quiet (`--silence`).
 3. faster-whisper transcribes (`--whisper`, default `large-v3-turbo`, on CUDA
    when it can).

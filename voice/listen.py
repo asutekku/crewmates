@@ -5,13 +5,16 @@ Wake word -> record until silence -> Whisper -> voice/route.ts -> the agent.
     pip install -r voice/requirements.txt
     python voice/listen.py --project C:/path/to/repo
 
-Speak: "<wake word>  ...  Akari, run the tests". Without a name, Haiku picks
+Speak: "Hey Claude, Akari, run the tests" (one breath), or "Hey Claude", the beep, then the rest. Without a name, Haiku picks
 the agent. When Haiku is not sure, it asks "For Hopper?" and waits for yes.
 """
 
 import argparse
+import collections
+import difflib
 import json
 import queue
+import re
 import subprocess
 import sys
 import time
@@ -145,9 +148,48 @@ def is_yes(text: str) -> bool:
     return any(answer.startswith(word) for word in YES)
 
 
-def handle(args, mic: Mic, model, threshold: float) -> None:
-    beep()
-    text = transcribe(model, record(mic, threshold, args.silence, args.max_seconds), args.language)
+# openWakeWord's own models; anything else that is not an .onnx file is a phrase Whisper listens for.
+WAKE_MODELS = {"alexa", "hey_mycroft", "hey_jarvis", "hey_rhasspy", "timer", "weather"}
+
+
+def wake_rest(text: str, phrase: str) -> "str | None":
+    """What follows the wake phrase, or None when `text` does not start with it.
+
+    Fuzzy, because Whisper hears "Claude" as "Cloud", "Clod" or "Claud"."""
+    want = phrase.lower().split()
+    words = re.sub(r"[^\w\s']", " ", text.lower()).split()
+    for n in (len(want), len(want) + 1):  # "hey there claude" style extras
+        head = " ".join(words[:n])
+        if difflib.SequenceMatcher(None, head, " ".join(want)).ratio() >= 0.75:
+            # Keep the original casing and punctuation of the rest.
+            cut = re.match(r"\W*" + r"\W+".join([r"\w+"] * n) + r"\W*", text)
+            return text[cut.end():] if cut else ""
+    return None
+
+
+def listen_for_phrase(args, mic: Mic, model, threshold: float) -> None:
+    """Transcribes each utterance; acts on the ones that start with the wake phrase."""
+    preroll: "collections.deque[np.ndarray]" = collections.deque(maxlen=4)  # 0.32 s before the onset
+    while True:
+        frame = mic.read()
+        if rms(frame) <= threshold:
+            preroll.append(frame)
+            continue
+        audio = np.concatenate([*preroll, frame, record(mic, threshold, args.silence, args.max_seconds, wait_s=1.0)])
+        preroll.clear()
+        text = transcribe(model, audio, args.language)
+        rest = wake_rest(text, args.wake) if text else None
+        if rest is None:
+            continue
+        print(f"[voice] wake: {text}", flush=True)
+        handle(args, mic, model, threshold, text=rest.strip())
+        mic.flush()
+
+
+def handle(args, mic: Mic, model, threshold: float, text: str = "") -> None:
+    if len(text) < 3:
+        beep()
+        text = transcribe(model, record(mic, threshold, args.silence, args.max_seconds), args.language)
     if not text:
         return
     print(f"[voice] heard: {text}", flush=True)
@@ -172,7 +214,8 @@ def handle(args, mic: Mic, model, threshold: float) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--project", required=True, help="repo the crew agents work in")
-    parser.add_argument("--wake", default="hey_jarvis", help="openWakeWord model name or .onnx path")
+    parser.add_argument("--wake", default="hey claude",
+                        help="a phrase Whisper listens for, or an openWakeWord model name / .onnx path")
     parser.add_argument("--wake-threshold", type=float, default=0.5)
     parser.add_argument("--whisper", default="large-v3-turbo")
     parser.add_argument("--language", default=None, help="e.g. en or ja; default detects")
@@ -181,16 +224,20 @@ def main() -> None:
     parser.add_argument("--route", type=Path, default=Path(__file__).with_name("route.ts"))
     args = parser.parse_args()
 
-    from openwakeword.model import Model
-    from openwakeword.utils import download_models
+    phrase = args.wake not in WAKE_MODELS and not args.wake.endswith(".onnx")
+    if not phrase:
+        from openwakeword.model import Model
+        from openwakeword.utils import download_models
 
-    download_models()
-    wake = Model(wakeword_models=[args.wake], inference_framework="onnx")
+        download_models()
+        wake = Model(wakeword_models=[args.wake], inference_framework="onnx")
     model = load_whisper(args.whisper)
     mic = Mic()
     print("[voice] measuring room noise, stay quiet...", flush=True)
     threshold = max(noise_floor(mic) * 3.0, 300.0)
     print(f"[voice] ready. wake word: {args.wake}", flush=True)
+    if phrase:
+        listen_for_phrase(args, mic, model, threshold)
 
     while True:
         scores = wake.predict(mic.read())
