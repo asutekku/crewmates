@@ -4,6 +4,7 @@
  *
  *   bun voice/route.ts --project <dir> "<transcript>"
  *   bun voice/route.ts --project <dir> --to <name> "<instruction>"
+ *   bun voice/route.ts --dry ...   (decide and print, post nothing)
  *
  * Prints one JSON line: { status, target, instruction, via, reason }.
  * status is "sent", "confirm" (nothing posted; ask the user, then call again
@@ -96,12 +97,15 @@ export function haikuPrompt(
     "You route a spoken instruction to one of several coding agents. The speaker is the user who runs all of them.",
     "The text comes from speech recognition, so names can be misheard.",
     "The user often means an agent by what it works on, its session name, or what they talked about with it" +
-      ' ("the crewmates agent", "the one doing the planets") rather than by its name.',
+      ' ("the crewmates agent", "the crewmates creator", "the one doing the planets") rather than by its name.' +
+      " Words like agent, creator, guy or the one point at the agent whose session is about that thing.",
     `Agents:\n${rosterText(live, context)}`,
     `Transcript: ${JSON.stringify(transcript)}`,
     `"target" must be exactly one of ${JSON.stringify(names)}, or null.`,
     `Answer with JSON only: {"target": "<name>", "confidence": <0 to 1>,` +
-      ` "instruction": "<what to tell that agent, without its name or filler words>"}.`,
+      ` "instruction": "<the user's own words for that agent>"}.`,
+    "The instruction keeps the user's wording: drop only who it is addressed to and filler words." +
+      ' Never add facts from the agent descriptions. "tell X the build passed" gives "the build passed".',
     "Use low confidence when two agents fit or the transcript does not say who it is for.",
   ].join("\n\n");
 }
@@ -133,7 +137,10 @@ export function parseHaiku(out: string): HaikuAnswer | null {
 }
 
 async function askHaiku(prompt: string, timeoutMs = 30_000): Promise<string> {
-  const proc = Bun.spawn(["claude", "-p", "--model", "haiku"], {
+  // A bare Claude Code: no MCP servers, settings, hooks, tools or slash
+  // commands. With the user's full setup one call took ~8.5 s; bare, ~2.1 s.
+  const lean = ["--strict-mcp-config", "--setting-sources=", "--tools=", "--disable-slash-commands"];
+  const proc = Bun.spawn(["claude", "-p", "--model", "haiku", ...lean], {
     stdin: new TextEncoder().encode(prompt),
     stdout: "pipe",
     stderr: "ignore",
@@ -181,9 +188,11 @@ function post(dbPath: string, live: readonly Session[], target: string, instruct
 async function main(argv: string[]): Promise<Route> {
   let project = process.cwd();
   let forced = "";
+  let dry = false;
   const rest: string[] = [];
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--project") project = argv[++i] ?? project;
+    if (argv[i] === "--dry") dry = true;
+    else if (argv[i] === "--project") project = argv[++i] ?? project;
     else if (argv[i] === "--to") forced = argv[++i] ?? "";
     else rest.push(argv[i]!);
   }
@@ -209,7 +218,8 @@ async function main(argv: string[]): Promise<Route> {
         ? none("no live agents")
         : decide(live, transcript, parseHaiku(await askHaiku(haikuPrompt(live, transcript, contexts(dbPath, live)))));
   }
-  if (route.status === "sent") post(dbPath, live, route.target, route.instruction, now);
+  // --dry decides and reports, but posts nothing: for trying phrasings on a live crew.
+  if (route.status === "sent" && !dry) post(dbPath, live, route.target, route.instruction, now);
   return route;
 }
 
